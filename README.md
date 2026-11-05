@@ -13,9 +13,7 @@ electrically valid, novel circuits.
 
 This release contains the configuration reported in the paper - bipartite
 representation, circuit type token, device renaming and grammar-guided
-decoding - together with the trained weights and the exact training data. The
-ablated variants and the analysis scripts used to produce the tables are not
-included.
+decoding - together with the trained weights and the exact training data.
 
 ## Key Features
 
@@ -37,8 +35,7 @@ pip install torch numpy pandas networkx tqdm torch_geometric
 
 For the exact environment the paper's results were produced in (Linux, CUDA
 11.7, Python 3.8, PyTorch 2.0.1), use `conda env create -f environment.yml` and
-`conda activate AnalogToBi` instead. The pip route was also tested with Python
-3.12 and PyTorch 2.14.
+`conda activate AnalogToBi` instead.
 
 Generate eight op-amp topologies with the released weights, look at one, and
 check them all:
@@ -59,9 +56,7 @@ CIRCUIT_Opamp->VSS->M_B->NM34->M_S->NET1->M_D->NM6->M_G->VCONT1->M_G->NM6->...->
 
 `METRIC_Valid_n_Novel.py` then reports how many samples pass the electrical rule
 check (validity) and how many are topologies that do not occur among the 2,165
-training circuits (novelty). On our CPU server, generation took about two
-minutes and scoring under one; most of the scoring time is spent loading the
-dataset graphs.
+training circuits (novelty).
 
 `--types` takes one or more of `Opamp`, `LDO`, `Bandgap_Ref`, `Power_converter`,
 `Oscillator`, `General`, `Mirror`, `Mixer`, `Power_Amp`, `PLL`, `Filter`,
@@ -135,19 +130,10 @@ AnalogToBi/
                                           filter, mixer, oscillator
 ```
 
-Files are named by role, so `ls` groups them: `CORE_` for the modules
-everything else imports, then the pipeline in order, then `METRIC_`.
-`SPICE_translation/` holds the simulation side, which needs a Cadence Spectre
-installation. Only the `CORE_` modules and `tb_common.py` are libraries; every
-other file is a script you run.
-
 `Dataset/` holds the 2,165 circuits the released checkpoints were trained on, one
-folder each: the raw circuit (`{ID}.cir`, the two reference screenshots,
-`Pagenumber{ID}.txt`, `Port{ID}.txt`) and the bipartite graph `Graph_Bipart{ID}.csv`
-that step 1 produces. Folder names are the original circuit ids and are therefore
-not contiguous. The per-circuit walk files are not shipped; `data/` carries the
-same walks already split into training and validation sets, which is what the
-training scripts read.
+folder each, with the raw netlist (`{ID}.cir`) and its bipartite graph
+(`Graph_Bipart{ID}.csv`); `data/` carries their walks, already split into
+training and validation sets.
 
 ## Reproducing the paper's results
 
@@ -164,10 +150,7 @@ records how each walk stopped and its length. `--grammar off` samples without
 any mask; ERC then decides validity afterwards.
 
 Without a GPU, pass `--cpu` instead of `--gpu`; `TRAIN_GPT.py` takes the same
-flag. The grammar itself is single-threaded Python, so the CPU is slower but not
-prohibitively. `INFER_GAT.py`, `TRAIN_GAT.py` and `METRIC_TypeAcc.py` use a GPU
-when one is visible and fall back to the CPU otherwise; `CUDA_VISIBLE_DEVICES=`
-in front of the command forces the fallback.
+flag.
 
 Then score the run:
 
@@ -191,20 +174,9 @@ Run on the samples behind the paper, the same code reproduces these figures
 exactly. A fresh run draws new samples, so its figures differ by sampling noise.
 
 Validity is the fraction of samples that pass all four ERC tests (`CORE_ERC.py`).
-The grammar allows `TRUNCATE` only once every device pin is connected and every
-internal net joins two devices; validity is then judged on all four tests, so a
-walk that terminated validly can still count as invalid.
 
-Both type-accuracy scripts score every sample in the run, so they agree on the
-same run; `METRIC_TypeAcc.py --valid-only` restricts the count to the
-samples the ERC accepted. It reports two aggregates. `OVERALL` is
-correct/total over the scored circuits. `MACRO (excl. General)` is the
-unweighted mean over the 14 named types, leaving out `General`, which is a
-catch-all class and is not scored as a type - that is the figure the paper
-reports as type accuracy.
-
-Every walk ends in `TRUNCATE`, the token that also pads each training row to
-1,024 positions. The metrics also accept `End` as another name for it.
+`METRIC_TypeAcc.py` reports type accuracy per type; the paper's figure is its
+`MACRO (excl. General)` line, the mean over the 14 named types.
 
 ## SPICE evaluation of generated circuits (Cadence Spectre)
 
@@ -256,8 +228,7 @@ python UNPACK_DATASET.py --list     # what is in data/, and how large
 ```
 
 That gives the stratified 90/10 split of the walks (`Training.npy`,
-`Validation.npy` and their `_renamed` counterparts, 357,759 / 39,756 walks). Each archive carries a SHA-256 of its token
-array, checked while unpacking.
+`Validation.npy` and their `_renamed` counterparts, 357,759 / 39,756 walks).
 
 ### 2. Rebuilding the dataset from the circuits instead
 
@@ -274,9 +245,6 @@ These are the scripts that produced the dataset behind the released
 checkpoints. The traversal order and the device renaming are randomised, so a
 rerun draws an equivalent but different set of walks over the same circuits.
 To reproduce the paper's numbers, use the walks in `data/`.
-
-The first two scripts validate on a small range and then ask before processing
-the full dataset, so they expect an interactive terminal.
 
 ### 3. Training
 
@@ -296,16 +264,7 @@ python TRAIN_GAT.py
 The type classifier is trained on the same split as the generator
 (`Training_renamed.npy` / `Validation_renamed.npy`): Adam at 5e-4 with cosine
 annealing, weight decay 1e-3, label smoothing 0.1, 100 epochs, kept at the
-highest validation accuracy. The released `GAT_Classifier.pth` reached 99.86%
-validation accuracy at its saved epoch (93).
-
-## Vocabulary
-
-`CORE_Vocab.py` holds the single definition of the 397-token vocabulary: the
-edge types, the power rails, the 15 circuit type tokens, the device, net and
-port tokens, and `TRUNCATE`. Every other module imports it, so training,
-grammar-guided decoding and each metric index the same tokens. `CORE_Grammar.py`
-re-exports it for the scripts that already import the grammar.
+highest validation accuracy.
 
 ## License
 
