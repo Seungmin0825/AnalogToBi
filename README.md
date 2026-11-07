@@ -168,7 +168,7 @@ The paper reports:
 | Validity | 97.8% |
 | Novelty | 92.1% |
 | Valid & novel | 89.9% |
-| Type accuracy (macro, excl. General) | 91.3% |
+| Type accuracy (macro, excl. General) | 95.6% |
 
 Run on the samples behind the paper, the same code reproduces these figures
 exactly. A fresh run draws new samples, so its figures differ by sampling noise.
@@ -220,15 +220,19 @@ inputs, outputs, others.
 ### 1. The dataset
 
 The sequences the released checkpoints were trained on ship with this package, in `data/`, as
-compressed token indices (127 MB for what is about 4 GB expanded). Expand them before training:
+compressed token indices (128 MB for what is about 2.4 GB expanded). Expand them before training:
 
 ```bash
 python UNPACK_DATASET.py            # writes Training*.npy and Validation*.npy into this folder
 python UNPACK_DATASET.py --list     # what is in data/, and how large
 ```
 
-That gives the stratified 90/10 split of the walks (`Training.npy`,
-`Validation.npy` and their `_renamed` counterparts, 357,759 / 39,756 walks).
+That gives the stratified 90/10 split of the walks that the generator is trained on
+(`Training.npy`, `Validation.npy` and their `_renamed` counterparts, 357,759 / 39,756
+walks), and the split the type classifier is trained on, which divides the same walks by
+circuit so that no circuit is in both (`Training_GAT.npy` / `Validation_GAT.npy`, 357,562 /
+39,953 walks from 1,944 / 221 circuits). The classifier's split is stored as row indices
+into the generator's split (`data/GAT_split.npz`).
 
 ### 2. Rebuilding the dataset from the circuits instead
 
@@ -261,10 +265,10 @@ checkpoint is written at minimum validation loss to `Pretrain_AnalogToBi.pth`.
 python TRAIN_GAT.py
 ```
 
-The type classifier is trained on the same split as the generator
-(`Training_renamed.npy` / `Validation_renamed.npy`): Adam at 5e-4 with cosine
-annealing, weight decay 1e-3, label smoothing 0.1, 100 epochs, kept at the
-highest validation accuracy.
+The type classifier is trained on the split by circuit (`Training_GAT.npy` /
+`Validation_GAT.npy`): Adam at 1e-4 with cosine annealing, weight decay 1e-3,
+cross-entropy weighted by the inverse frequency of each circuit type, gradient
+clipping at 1.0, 100 epochs, kept at the highest validation accuracy.
 
 ## License
 

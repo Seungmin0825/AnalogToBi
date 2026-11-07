@@ -4,9 +4,9 @@ GAT Classifier Training for Circuit Type Classification
 
 This module trains a Graph Attention Network (GAT) classifier to predict the 
 functional type of analog circuits from their bipartite graph representations.
-It is trained on the generator's own split (Training_renamed.npy /
-Validation_renamed.npy). The released GAT_Classifier.pth reached 99.86%
-validation accuracy (epoch 93).
+It is trained on a split by circuit (Training_GAT.npy / Validation_GAT.npy, which
+UNPACK_DATASET.py builds): no circuit appears in both, so validation measures how
+well the classifier handles circuits it has never seen.
 
 Model Architecture:
     - 3 GAT layers with 4, 4, and 1 attention heads
@@ -18,11 +18,12 @@ Model Architecture:
 
 Training Configuration:
     - 100 epochs with Adam optimizer
-    - Learning rate: 5e-4 with cosine annealing
+    - Learning rate: 1e-4 with cosine annealing
     - Weight decay: 1e-3
-    - Label smoothing: 0.1
+    - Class-weighted cross-entropy: each class weighted by the inverse of its
+      frequency in the training set, since rare circuit types have few walks
     - Gradient clipping: max norm 1.0
-    - Checkpoint kept at the highest validation accuracy
+    - Checkpoint kept at the highest validation accuracy (ties: lower loss)
 
 Usage:
     python TRAIN_GAT.py
@@ -41,9 +42,9 @@ from Models.GAT import GATClassifier
 
 # Hyperparameters
 batch_size = 512 
-learning_rate = 5e-4
+learning_rate = 1e-4
 num_epochs = 100
-label_smoothing = 0.1
+label_smoothing = 0.0
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 print(f"Using device: {device}")
 
@@ -72,8 +73,8 @@ def _find(name, *subdirs):
 
 
 # File paths
-train_file = 'Training_renamed.npy'
-val_file = 'Validation_renamed.npy'
+train_file = 'Training_GAT.npy'
+val_file = 'Validation_GAT.npy'
 model_save_path = _find('GAT_Classifier.pth', 'checkpoints')
 log_file = 'TRAIN_GAT.csv'
 
@@ -280,8 +281,18 @@ nn.init.xavier_uniform_(model.edge_embedding.weight)
 num_params = sum(p.numel() for p in model.parameters())
 print(f"\nModel parameters: {num_params/1e6:.2f}M")
 
-# Loss and optimizer
-criterion = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
+# Loss and optimizer. Class weights are n_samples / (n_classes * n_c) over the
+# classes present in training (the 'balanced' rule); a class with no training
+# walks keeps weight 1.
+train_counts = np.bincount([g.y.item() for g in train_graphs], minlength=num_classes)
+present = train_counts > 0
+class_weights = torch.ones(num_classes, dtype=torch.float32)
+class_weights[present] = torch.tensor(
+    train_counts[present].sum() / (present.sum() * train_counts[present]), dtype=torch.float32)
+print("\nClass weights:")
+for idx in range(num_classes):
+    print(f"  {idx_to_label[idx]:28s} {class_weights[idx]:.4f}  ({train_counts[idx]} walks)")
+criterion = nn.CrossEntropyLoss(weight=class_weights.to(device), label_smoothing=label_smoothing)
 optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate, weight_decay=1e-3)
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=num_epochs)
 
@@ -359,6 +370,7 @@ print(f"Learning rate: {learning_rate}")
 print(f"Dropout: {dropout}")
 print(f"Weight decay: 1e-3")
 print(f"Label smoothing: {label_smoothing}")
+print("Loss: class-weighted cross-entropy")
 print(f"Start time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 print("="*70)
 
@@ -384,7 +396,7 @@ with open(log_file, 'w', newline='') as f:
         
         # Save best model (highest validation accuracy)
         is_best = False
-        if val_acc > best_val_acc:
+        if val_acc > best_val_acc or (val_acc == best_val_acc and val_loss < best_val_loss):
             best_val_acc = val_acc
             best_val_loss = val_loss
             is_best = True

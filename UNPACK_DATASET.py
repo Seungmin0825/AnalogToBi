@@ -9,12 +9,16 @@ script turns them back into the `.npy` files every other script expects, in the 
     Training.npy                 walks with the circuit type token, 90% split
     Validation.npy               the remaining 10%
     Training_renamed.npy         the same walks after device renaming - what TRAIN_GPT.py
-    Validation_renamed.npy       and TRAIN_GAT.py read
+    Validation_renamed.npy       reads
+    Training_GAT.npy             the same walks split by circuit instead, so that no
+    Validation_GAT.npy           circuit is in both - what TRAIN_GAT.py reads
 
-Each archive carries a SHA-256 of its token array, which is checked while unpacking.
+The two GAT files are not stored separately: data/GAT_split.npz holds, for each of their rows,
+the row of Training + Validation it is, and they are rebuilt from those. Every archive carries a
+SHA-256 of its token array, which is checked while unpacking.
 
 Usage:
-    python UNPACK_DATASET.py                        # all four files
+    python UNPACK_DATASET.py                        # all six files
     python UNPACK_DATASET.py Training_renamed       # one of them
     python UNPACK_DATASET.py --list                 # what is available, and its size
     python UNPACK_DATASET.py --force                # overwrite files that already exist
@@ -35,37 +39,64 @@ from CORE_Vocab import itos, vocab_size
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = BASE_DIR / 'data'
+GAT_SPLIT = DATA_DIR / 'GAT_split.npz'
+# files rebuilt from Training + Validation with the row indices in GAT_split.npz
+DERIVED = {'Training_GAT': 'train', 'Validation_GAT': 'val'}
 
 
 def available():
-    """Names of the packed dataset files, in a stable order."""
+    """Names of the dataset files that can be unpacked, in a stable order."""
     order = ['Training', 'Validation', 'Training_renamed', 'Validation_renamed']
-    present = {p.stem for p in DATA_DIR.glob('*.npz')}
-    return [n for n in order if n in present] + sorted(present - set(order))
+    present = {p.stem for p in DATA_DIR.glob('*.npz')} - {GAT_SPLIT.stem}
+    names = [n for n in order if n in present] + sorted(present - set(order))
+    if GAT_SPLIT.exists():
+        names += list(DERIVED)
+    return names
 
 
-def unpack(name, force=False):
-    """Write <name>.npy next to the scripts, from data/<name>.npz. Returns the row count."""
-    src = DATA_DIR / f'{name}.npz'
-    dst = BASE_DIR / f'{name}.npy'
-    if not src.exists():
-        raise SystemExit(f'No packed file for {name}: {src} is missing')
-    if dst.exists() and not force:
-        print(f'  [skip] {dst.name} exists (pass --force to overwrite)')
-        return None
-
-    with np.load(src, allow_pickle=False) as archive:
-        tokens = archive['tokens']
-        expected = str(archive['sha256'])
-        packed_vocab = int(archive['vocab_size'])
-
-    if packed_vocab != vocab_size:
-        raise SystemExit(f'{name}: packed against a {packed_vocab}-token vocabulary, '
-                         f'CORE_Vocab has {vocab_size}')
+def check(name, tokens, expected):
+    """Stop if a token array does not match its stored SHA-256."""
     digest = hashlib.sha256(tokens.tobytes()).hexdigest()
     if digest != expected:
         raise SystemExit(f'{name}: checksum mismatch, the archive is corrupt\n'
                          f'  expected {expected}\n  found    {digest}')
+
+
+def load_tokens(name):
+    """Token indices of data/<name>.npz, checked against its vocabulary size and SHA-256."""
+    src = DATA_DIR / f'{name}.npz'
+    if not src.exists():
+        raise SystemExit(f'No packed file for {name}: {src} is missing')
+    with np.load(src, allow_pickle=False) as archive:
+        tokens = archive['tokens']
+        expected = str(archive['sha256'])
+        packed_vocab = int(archive['vocab_size'])
+    if packed_vocab != vocab_size:
+        raise SystemExit(f'{name}: packed against a {packed_vocab}-token vocabulary, '
+                         f'CORE_Vocab has {vocab_size}')
+    check(name, tokens, expected)
+    return tokens
+
+
+def gat_tokens(name):
+    """Token indices of one GAT split file, rebuilt from Training + Validation."""
+    split = DERIVED[name]
+    with np.load(GAT_SPLIT, allow_pickle=False) as archive:
+        idx = archive[f'{split}_idx']
+        expected = str(archive[f'{split}_sha256'])
+    tokens = np.concatenate([load_tokens('Training'), load_tokens('Validation')])[idx]
+    check(name, tokens, expected)
+    return tokens
+
+
+def unpack(name, force=False):
+    """Write <name>.npy next to the scripts. Returns the row count."""
+    dst = BASE_DIR / f'{name}.npy'
+    if dst.exists() and not force:
+        print(f'  [skip] {dst.name} exists (pass --force to overwrite)')
+        return None
+
+    tokens = gat_tokens(name) if name in DERIVED else load_tokens(name)
 
     lookup = np.array([itos[i] for i in range(vocab_size)], dtype=object)
     np.save(dst, lookup[tokens])
@@ -87,9 +118,12 @@ def main():
 
     names = available()
     if args.list:
-        print(f'{len(names)} packed files in {DATA_DIR}:')
+        print(f'{len(names)} dataset files from {DATA_DIR}:')
         for n in names:
-            print(f'  {n:34s} {(DATA_DIR / f"{n}.npz").stat().st_size / 1e6:8.1f} MB')
+            if n in DERIVED:
+                print(f'  {n:34s}  rebuilt from Training + Validation ({GAT_SPLIT.name})')
+            else:
+                print(f'  {n:34s} {(DATA_DIR / f"{n}.npz").stat().st_size / 1e6:8.1f} MB')
         return
 
     wanted = args.names or names
