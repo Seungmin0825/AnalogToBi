@@ -132,44 +132,34 @@ def check_sequence_first_test(tokens, debug=False):
         List of violation messages
     """
     violations = []
-    
-    for i in range(len(tokens)):
+    start = 1 if len(tokens) and tokens[0] in CIRCUIT_TYPE_TOKENS else 0
+    if len(tokens) - start < 3:
+        violations.append("Expected at least one complete device-edge-net hop")
+
+    previous_device = None
+    for i in range(start, len(tokens)):
         token = tokens[i]
-        
-        # Skip circuit type token
-        if token in CIRCUIT_TYPE_TOKENS:
+        if (i - start) % 2:
+            if not is_edge(token):
+                violations.append(f"Position {i}: Expected edge, got '{token}'")
+            elif i == len(tokens) - 1:
+                violations.append(f"Position {i}: Edge '{token}' has no second endpoint")
             continue
-        
-        # Determine expected type based on position
-        # After skipping circuit type, pattern should be: device/net -> edge -> device/net -> edge ...
-        if i == 0 or (i > 0 and tokens[i-1] in CIRCUIT_TYPE_TOKENS):
-            # First token (after circuit type) should be a node (device or net)
-            if not (is_device_node(token) or is_net_node(token)):
-                if not is_edge(token):
-                    violation_msg = f"Position {i}: Expected device or net node, got '{token}'"
-                    violations.append(violation_msg)
-                    if debug:
-                        print(f"TEST 1 VIOLATION: {violation_msg}")
-        else:
-            # Get previous token context
-            prev_ctx = tokens[i-1]
-            
-            # After a node, expect an edge
-            if is_device_node(prev_ctx) or is_net_node(prev_ctx):
-                if not is_edge(token):
-                    violation_msg = f"Position {i}: After node '{prev_ctx}', expected edge, got '{token}'"
-                    violations.append(violation_msg)
-                    if debug:
-                        print(f"TEST 1 VIOLATION: {violation_msg}")
-            
-            # After an edge, expect a node
-            elif is_edge(prev_ctx):
-                if not (is_device_node(token) or is_net_node(token)):
-                    violation_msg = f"Position {i}: After edge '{prev_ctx}', expected node, got '{token}'"
-                    violations.append(violation_msg)
-                    if debug:
-                        print(f"TEST 1 VIOLATION: {violation_msg}")
-    
+
+        device = is_device_node(token)
+        if not device and not is_net_node(token):
+            violations.append(f"Position {i}: Expected device or net node, got '{token}'")
+            previous_device = None
+            continue
+        if device == previous_device:
+            expected = "net" if device else "device"
+            violations.append(f"Position {i}: Expected {expected} node, got '{token}'")
+        previous_device = device
+
+    if debug:
+        for message in violations:
+            print(f"TEST 1 VIOLATION: {message}")
+
     return violations
 
 
